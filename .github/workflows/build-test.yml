@@ -9,6 +9,7 @@ on:
       - "SECURITY.md"
       - "THIRD_PARTY_NOTICES.md"
       - "LICENSE"
+      - "CHANGELOG.md"
   pull_request:
   workflow_dispatch:
 
