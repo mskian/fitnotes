@@ -19,6 +19,7 @@ object NotificationHelper {
     const val CHANNEL_BLE_DELIVERY = "fitnotes_ble_delivery"
     const val FOREGROUND_SERVICE_NOTIFICATION_ID = 41001
     private const val TEST_NOTIFICATION_ID = 41099
+    private const val NOTIFICATION_ACCENT_COLOR = 0xFF0E6E6E.toInt()
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -49,7 +50,8 @@ object NotificationHelper {
     fun buildDeliveryForegroundNotification(context: Context, noteTitle: String): Notification {
         ensureChannels(context)
         return NotificationCompat.Builder(context, CHANNEL_BLE_DELIVERY)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_fitnotes)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle("Sending buzz to Fitbit")
             .setContentText(noteTitle.ifBlank { "Delivering your scheduled reminder…" })
             .setOngoing(true)
@@ -82,7 +84,8 @@ object NotificationHelper {
         val bodyText = "Notifications are working properly (${priority.label} priority • $buzzText)."
 
         val notification = NotificationCompat.Builder(context, CHANNEL_NOTE_ALERTS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_fitnotes)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle("FitNotes Test Notification")
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
@@ -128,7 +131,8 @@ object NotificationHelper {
         val displayBody = if (body.isNotBlank()) "$body\n$statusSuffix" else statusSuffix
 
         val notification = NotificationCompat.Builder(context, CHANNEL_NOTE_ALERTS)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_fitnotes)
+            .setColor(NOTIFICATION_ACCENT_COLOR)
             .setContentTitle(title.ifBlank { "FitNotes Reminder" })
             .setContentText(body.ifBlank { statusSuffix })
             .setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
