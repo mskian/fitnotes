@@ -1,8 +1,10 @@
 # fitnotes
 
+[![Build & Test](https://github.com/mskian/fitnotes/actions/workflows/build-test.yml/badge.svg)](https://github.com/mskian/fitnotes/actions/workflows/build-test.yml)  
+
 An offline, privacy-first Android notes and reminder companion built for the **Google Fitbit Air**. Write quick notes, schedule reminders (**Daily**, **Specific Days**, or **Custom Date**), and trigger real physical wrist vibrations (1, 2, or 3 buzzes by priority) over Bluetooth Low Energy—with zero internet permission, no cloud accounts, and no ads.
 
-> **Important Note:** With the help of **Gemini AI**, I personally built this app for my personal usage and tested it on a **Motorola Edge 50 Neo**. If you want to use it, download the APK from the **Releases** page. If you run into any bugs or vibration issues on your device, please open an issue with the error message and activity logs.
+> **Important Note:** With the help of **Gemini AI**, I personally built this app for my personal usage and tested it on a **Motorola Edge 50 Neo**. If you want to use it, download the Signed APK from the **Releases** page. If you run into any bugs or vibration issues on your device, please open an issue with the error message and activity logs.
 
 ---
 
