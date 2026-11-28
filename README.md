@@ -12,7 +12,7 @@ An offline, privacy-first Android notes and reminder companion built for the **G
 
 | Home | Notes | Manage Notes | Permissions and Themes |
 | :--: | :--: | :--: | :--: |
-| <img src="screenshots/1.png" width="200" alt="Home"> | <img src="screenshots/2.png" width="200" alt="Notes"> | <img src="screenshots/3.png" width="200" alt="Manage Notes"> | <img src="screenshots/4.png" width="200" alt="Permissions and Themes"> |
+| <img src="screenshots/1.jpg" width="200" alt="Home"> | <img src="screenshots/2.jpg" width="200" alt="Notes"> | <img src="screenshots/3.jpg" width="200" alt="Manage Notes"> | <img src="screenshots/4.jpg" width="200" alt="Permissions and Themes"> |
 
 ---
 
