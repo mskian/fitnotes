@@ -1,0 +1,82 @@
+name: Build & Test
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "PRIVACY.md"
+      - "SECURITY.md"
+      - "THIRD_PARTY_NOTICES.md"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build Debug APK & Run Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Initialize Golden Gate submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d "third_party/golden-gate/.git" ] || git ls-files --stage third_party/golden-gate | grep -q '^160000 '; then
+            git submodule update --init --depth 1 third_party/golden-gate
+          else
+            rm -rf third_party/golden-gate
+            mkdir -p third_party
+            git clone --depth 1 https://github.com/Fitbit/golden-gate.git third_party/golden-gate
+          fi
+          git -C third_party/golden-gate submodule update --init --depth 1 external/lwip external/mbedtls
+          test -f third_party/golden-gate/xp/CMakeLists.txt
+          test -f third_party/golden-gate/external/lwip/CMakeLists.txt
+          test -f third_party/golden-gate/external/mbedtls/CMakeLists.txt
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK, NDK & CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          { yes || true; } | sdkmanager --licenses > /dev/null
+          sdkmanager             "platform-tools"             "platforms;android-36"             "build-tools;36.0.0"             "ndk;27.2.12479018"             "cmake;3.22.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Run unit tests and build debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Verify native Golden Gate libraries in debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$APK_PATH"
+          unzip -l "$APK_PATH" | grep -q 'lib/arm64-v8a/libgg.so'
+          unzip -l "$APK_PATH" | grep -q 'lib/arm64-v8a/libxp.so'
+          echo "Debug build, tests, and native libraries verified."
