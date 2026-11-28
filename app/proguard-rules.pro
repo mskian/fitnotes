@@ -26,6 +26,7 @@
 
 -keep class com.santhoshveer.fitnotes.notifications.NoteReminderReceiver { *; }
 -keep class com.santhoshveer.fitnotes.notifications.FitbitAlertService { *; }
+-keep class com.santhoshveer.fitnotes.notifications.FitbitAlertJobService { *; }
 
 # Keep Fitbit Golden Gate native JNI classes, methods, and callbacks intact under R8 full mode
 -keep class com.fitbit.goldengate.bindings.** { *; }

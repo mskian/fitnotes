@@ -39,15 +39,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.santhoshveer.fitnotes.ble.FitbitBleManager
 import com.santhoshveer.fitnotes.data.FitNotesRepository
+import com.santhoshveer.fitnotes.notifications.NoteReminderScheduler
 import com.santhoshveer.fitnotes.notifications.NotificationHelper
 import com.santhoshveer.fitnotes.ui.screens.AboutScreen
 import com.santhoshveer.fitnotes.ui.screens.HomeScreen
 import com.santhoshveer.fitnotes.ui.screens.NotesScreen
 import com.santhoshveer.fitnotes.ui.theme.FitNotesTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
@@ -94,12 +98,16 @@ private fun FitNotesApp(
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var navBarVisible by remember { mutableStateOf(false) }
 
+    val appContext = LocalContext.current.applicationContext
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         navBarVisible = true
         repository.refreshNotes()
+        withContext(Dispatchers.IO) {
+            NoteReminderScheduler.rescheduleAllEnabled(appContext)
+        }
     }
 
     val showMessage = remember(scope, snackbarHostState) {

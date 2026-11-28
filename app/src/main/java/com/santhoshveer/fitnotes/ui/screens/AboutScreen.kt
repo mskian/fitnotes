@@ -72,7 +72,9 @@ import com.santhoshveer.fitnotes.BuildConfig
 import com.santhoshveer.fitnotes.ble.FitbitBleManager
 import com.santhoshveer.fitnotes.data.FitNotesRepository
 import com.santhoshveer.fitnotes.model.ThemeMode
+import com.santhoshveer.fitnotes.notifications.NoteReminderScheduler
 import com.santhoshveer.fitnotes.util.PermissionHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @Composable
@@ -117,7 +119,14 @@ fun AboutScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                permissions = PermissionHelper.snapshot(context)
+                val updated = PermissionHelper.snapshot(context)
+                val exactAlarmChanged = updated.exactAlarmGranted != permissions.exactAlarmGranted
+                permissions = updated
+                if (exactAlarmChanged) {
+                    scope.launch(Dispatchers.IO) {
+                        NoteReminderScheduler.rescheduleAllEnabled(context.applicationContext)
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

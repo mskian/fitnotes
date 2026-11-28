@@ -7,10 +7,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
-import com.santhoshveer.fitnotes.ble.FitbitBleManager
-import com.santhoshveer.fitnotes.data.FitNotesDatabase
-import com.santhoshveer.fitnotes.data.FitNotesRepository
-import com.santhoshveer.fitnotes.model.ReminderScheduleType
+import com.santhoshveer.fitnotes.util.PermissionHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,40 +47,15 @@ class FitbitAlertService : Service() {
         }.getOrDefault(false)
 
         serviceScope.launch {
-            val db = FitNotesDatabase(applicationContext)
-            val repo = FitNotesRepository(applicationContext)
-            val bleManager = FitbitBleManager(applicationContext)
             try {
-                val note = db.getNoteById(noteId)
-                if (note != null && note.notificationEnabled) {
-                    val savedAddr = repo.getSavedDeviceAddressSync()
-                    val bandResult = bleManager.sendVibration(
-                        priority = note.priority,
-                        preferredAddress = savedAddr,
-                        disconnectAfter = true
-                    )
-                    NotificationHelper.postNoteNotification(
-                        context = applicationContext,
-                        noteId = note.id,
-                        title = note.title,
-                        body = note.content,
-                        priority = note.priority,
-                        bandDelivered = bandResult.isSuccess
-                    )
-                    if (note.scheduleType == ReminderScheduleType.CUSTOM_DATE) {
-                        db.disableNoteNotification(note.id)
-                        NoteReminderScheduler.cancelNote(applicationContext, note.id)
-                    } else {
-                        NoteReminderScheduler.scheduleNote(applicationContext, note)
-                    }
-                }
+                FitbitAlertDelivery.deliverNoteAlert(applicationContext, noteId)
             } finally {
-                runCatching { bleManager.disconnect() }
-                runCatching { db.close() }
-                runCatching { repo.close() }
                 if (startedForeground) {
                     runCatching {
-                        ServiceCompat.stopForeground(this@FitbitAlertService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                        ServiceCompat.stopForeground(
+                            this@FitbitAlertService,
+                            ServiceCompat.STOP_FOREGROUND_REMOVE
+                        )
                     }
                 }
                 stopSelf(startId)
@@ -99,36 +71,24 @@ class FitbitAlertService : Service() {
     }
 
     companion object {
-        fun enqueue(context: Context, noteId: Long) {
-            val intent = Intent(context, FitbitAlertService::class.java).apply {
+        fun enqueue(context: Context, noteId: Long): Boolean {
+            if (noteId <= 0L) return false
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, FitbitAlertService::class.java).apply {
                 putExtra(NoteReminderScheduler.EXTRA_NOTE_ID, noteId)
             }
-            runCatching {
-                context.startForegroundService(intent)
-            }.onFailure {
-                val db = FitNotesDatabase(context)
-                try {
-                    val note = db.getNoteById(noteId)
-                    if (note != null && note.notificationEnabled) {
-                        NotificationHelper.postNoteNotification(
-                            context = context,
-                            noteId = note.id,
-                            title = note.title,
-                            body = note.content,
-                            priority = note.priority,
-                            bandDelivered = false
-                        )
-                        if (note.scheduleType == ReminderScheduleType.CUSTOM_DATE) {
-                            db.disableNoteNotification(note.id)
-                            NoteReminderScheduler.cancelNote(context, note.id)
-                        } else {
-                            NoteReminderScheduler.scheduleNote(context, note)
-                        }
-                    }
-                } finally {
-                    runCatching { db.close() }
+
+            if (PermissionHelper.hasBluetoothPermissions(appContext)) {
+                val startedFgs = runCatching {
+                    appContext.startForegroundService(intent)
+                    true
+                }.getOrDefault(false)
+                if (startedFgs) {
+                    return true
                 }
             }
+
+            return FitbitAlertJobService.schedule(appContext, noteId)
         }
     }
 }
