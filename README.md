@@ -137,3 +137,8 @@ This app was designed, iterated, and debugged collaboratively with **Gemini AI**
 ## Disclaimer
 
 `fitnotes` is an independent open-source companion app and is not affiliated with, endorsed by, or sponsored by Google or Fitbit.
+
+## LICENSE
+
+GNU GENERAL PUBLIC LICENSE [`GNU General Public License v3.0`](https://github.com/mskian/fitnotes/blob/main/LICENSE)  
+
