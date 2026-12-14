@@ -2,6 +2,11 @@
 
 All notable changes to **fitnotes** are documented in this file.
 
+## [1.4.1] - 2026-12-14
+
+- Fixed Fitbit Air connection and reminder failures caused by premature CoAP request timeouts.
+- Increased the request timeout from 3 to 10 seconds to improve battery retrieval and vibration reliability.
+
 ## [1.4.0] - 2026-12-14
 
 - Added support for Android 13 through Android 16.
