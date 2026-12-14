@@ -98,7 +98,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         const val MTU_WANTED = 247
         const val DEFAULT_MTU = 23
         const val MTU_WAIT_MS = 1_500L
-        const val REQUEST_TIMEOUT_S = 3L
+        const val REQUEST_TIMEOUT_S = 10L
         
         const val SETTLE_MS = 3_000L
         
