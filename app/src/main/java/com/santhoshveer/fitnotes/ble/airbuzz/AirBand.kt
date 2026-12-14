@@ -58,18 +58,20 @@ sealed interface BandCommand {
 data class BandResult(
     val ok: Boolean,
     val message: String,
-
+    
     val firstBuzzMs: Long?,
     val totalMs: Long,
     val taps: Int,
     val handshakes: Int,
     val wrongKeys: Int,
     val lostRaces: Int,
-
+    
     val link: String,
     val phases: Map<String, Long>,
-
+    
     val bandSilent: Boolean = false,
+    
+    val sessionLost: Boolean = false,
 )
 
 @SuppressLint("MissingPermission")
@@ -83,39 +85,49 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
 
         const val CONNECT_TIMEOUT_MS = 45_000L
         const val HANDSHAKE_TIMEOUT_MS = 6_000L
+        
         const val LOST_RACE_RETRY_MS = 1_500L
+        
+        const val STUCK_BEFORE_SESSION_MS = 50_000L
+        const val STUCK_MS = 100_000L
         const val MAX_HANDSHAKE_ATTEMPTS = 3
         const val TLS_UNKNOWN_IDENTITY = -10601
         const val TLS_LOST_RACE = -1
         const val HANDOFF_TIMEOUT_MS = 10_000L
+        
+        const val MTU_WANTED = 247
+        const val DEFAULT_MTU = 23
+        const val MTU_WAIT_MS = 1_500L
         const val REQUEST_TIMEOUT_S = 3L
-
+        
         const val SETTLE_MS = 3_000L
-
+        
         const val OPEN_LINK_SILENCE_MS = 2_000L
-
+        
         const val BAND_SILENCE_MS = 3_000L
         const val STRENGTH_KEY = "band_strength"
-
+        
         const val WARM_RETRY_MS = 5_000L
         const val WARM_RETRY_MAX_MS = 30 * 60_000L
-
+        
         const val BATTERY_EVERY_MS = 60 * 60_000L
-
+        
         const val DEAF_MS = 20 * 60_000L
         const val DEAF_CHECK_MS = 60_000L
-
+        
         const val HEARD_EVERY_MS = 60_000L
-
+        
         const val SYNC_CHECK_MS = 2_000L
-
+        
         const val WRITE_RETRY_MS = 25L
         const val WRITE_RETRIES = 20
-
+        
         const val STATUS_TIMEOUT_MS = 1_500L
-
+        
         const val WRITE_BUSY = 201
         const val WRITE_UNKNOWN = -1
+        
+        const val WRITE_DEAD = -2
     }
 
     private object RefusingKeyResolver : TlsKeyResolver() {
@@ -143,30 +155,42 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
     private val warmRetry = Runnable { warmUp() }
     private var batteryAt = 0L
     private var linkReadyAt = 0L
+    
+    private var linkMtu = 0
+    
+    private var afterMtu: Runnable? = null
     private val recentRx = ArrayDeque<Pair<Long, Int>>()
     private var usedOpenLink = false
+    
+    private var awaitingSubscribe = false
     private var fellBack = false
     private var sessionRx = 0
-
+    
     private var heardBand = false
     private var bandSilent = false
-
+    
+    private var sessionLost = false
+    
     private var silentSince = 0L
     private var silenceCheck: Runnable? = null
     private val txQueue = ArrayDeque<ByteArray>()
     private var writeInFlight = false
-
+    
     private var txWritten = 0
     private val txDeclined = ArrayList<Int>()
-
+    
     private var writeRetries = 0
     private val writeRetry = Runnable { writeNext() }
-
+    
     private var rediscovering = false
-
+    
+    private var healthyStatusLogged = false
+    
     private var statusReason: String? = null
     private var statusThen: (() -> Unit)? = null
     private var statusConfig: String? = null
+    
+    private var statusLine: String? = null
     private val statusTimeout = Runnable { linkStatusDone("no answer in ${STATUS_TIMEOUT_MS} ms") }
     private var txSink: TxSink? = null
     private var rxSource: RxSource? = null
@@ -215,12 +239,20 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
     private val syncWatch = SyncWatch()
     private val syncCheck = object : Runnable {
         override fun run() {
-            if (syncWatch.update(SystemClock.elapsedRealtime())) syncEnded()
+            if (syncWatch.update(SystemClock.elapsedRealtime())) {
+                syncEnded()
+
+                val g = gatt
+                if (!healthyStatusLogged && !busy && linkUp && !warming && g != null) {
+                    healthyStatusLogged = true
+                    readLinkStatus(g, "healthy, after a Google Health sync") {}
+                }
+            }
             else if (syncWatch.syncing) main.postDelayed(this, SYNC_CHECK_MS)
         }
     }
     private var lastRxAt = 0L
-
+    
     private var heardAt = 0L
     private var heardReportedAt = 0L
     private var deafReported = false
@@ -235,7 +267,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
             }
             val quietFor = now - maxOf(lastRxAt, linkReadyAt)
             if (!busy && quietFor >= DEAF_MS) {
-
+                
                 g.readRemoteRssi()
                 if (resubscribedAt != 0L && lastRxAt == resubscribedAt) {
 
@@ -252,15 +284,15 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
                 log("Open link: heard nothing for ${quietFor / 60_000} min; subscribing again")
                 lastRxAt = now
                 resubscribedAt = now
-
+                
                 readLinkStatus(g, "deaf") { if (!busy && !subscribe(g)) linkFailed("Could not subscribe to the tracker channel again.") }
             }
             main.postDelayed(this, DEAF_CHECK_MS)
         }
     }
-
+    
     private var resubscribedAt = 0L
-
+    
     private var duringSync = false
 
     init {
@@ -269,7 +301,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
     }
 
     var wantBattery: () -> Boolean = { false }
-
+    
     var onBattery: (AirBattery.Reading) -> Unit = {}
 
     fun findBondedAir(): BluetoothDevice? {
@@ -296,6 +328,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         fellBack = false
         heardBand = false
         bandSilent = false
+        sessionLost = false
         phases.clear()
         handshakeAttempts = 0
         sessionStarted = false
@@ -303,25 +336,48 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         txWritten = 0
         txDeclined.clear()
         duringSync = syncWatch.syncing
+        
+        if (context.getSystemService(BluetoothManager::class.java)?.adapter?.isEnabled == false) return fail("Bluetooth is off.")
         val device = findBondedAir() ?: return fail("No paired Fitbit Air. Pair it in the Google Health app first.")
         main.postDelayed(connectTimeout, CONNECT_TIMEOUT_MS)
+        awaitingSubscribe = true
         val open = gatt
         if (keepLinkOpen && open != null && linkUp && !warming && !rediscovering && SystemClock.elapsedRealtime() - linkReadyAt >= SETTLE_MS) {
             usedOpenLink = true
             log("Using the open link")
-
+            
             linkBoosted = open.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-            if (!subscribe(open)) {
+            if (statusReason != null) {
+                
+                val token = startedAt
+                val after = statusThen
+                statusThen = {
+                    after?.invoke()
+                    if (busy && startedAt == token && gatt === open && awaitingSubscribe && !subscribe(open)) reconnectFresh(device, "could not refresh the subscription")
+                }
+            } else if (!subscribe(open)) {
 
                 val token = startedAt
                 main.postDelayed({
-                    if (busy && startedAt == token && gatt === open && !subscribe(open)) reconnectFresh(device, "could not refresh the subscription")
+                    if (busy && startedAt == token && gatt === open && awaitingSubscribe && !subscribe(open)) reconnectFresh(device, "could not refresh the subscription")
                 }, 200)
             }
             return
         }
         if (open != null) closeTransport()
         connectFresh(device)
+    }
+
+    fun checkStuck() {
+        if (!busy) return
+        val ran = SystemClock.elapsedRealtime() - startedAt
+        if (ran < (if (sessionStarted) STUCK_MS else STUCK_BEFORE_SESSION_MS)) return
+        log("Command stuck for ${ran / 1000} s (session ${if (sessionStarted) "started" else "not started"}, " +
+            "$handshakeAttempts handshakes, retry timer ${if (handshakeDeadline != null) "set" else "none"}, " +
+            "stack ${if (stack != null) "open" else "closed"}); ending it")
+        sessionStarted = false
+        disposeSession()
+        fail("fitnotes stopped waiting for your Fitbit Air. Try again in a moment.")
     }
 
     fun stopRing() {
@@ -363,7 +419,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
     }
 
     private fun connectFresh(device: BluetoothDevice) {
-
+        
         log("Connecting to ${device.name} (Android: ${androidLinkState(device)})")
         val g = device.connectGatt(context, false, callback, TRANSPORT_LE)
         if (g == null) fail("Android did not create a Bluetooth connection.") else gatt = g
@@ -410,13 +466,24 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
 
     private fun linkStatusDone(statusText: String) {
         val reason = statusReason ?: return
+        if (statusLine != null) return signalRead("no answer in ${STATUS_TIMEOUT_MS} ms")
+        statusLine = "Link status ($reason): Android ${gatt?.device?.let(::androidLinkState) ?: "unknown"}; " +
+            "configuration ${statusConfig ?: "not read"}; status $statusText"
+        
+        main.removeCallbacks(statusTimeout)
+        main.postDelayed(statusTimeout, STATUS_TIMEOUT_MS)
+        if (gatt?.readRemoteRssi() != true) signalRead("not read")
+    }
+
+    private fun signalRead(signal: String) {
+        val line = statusLine ?: return
         val then = statusThen
         main.removeCallbacks(statusTimeout)
-        log("Link status ($reason): Android ${gatt?.device?.let(::androidLinkState) ?: "unknown"}; " +
-            "configuration ${statusConfig ?: "not read"}; status $statusText")
+        log("$line; signal $signal")
         statusReason = null
         statusThen = null
         statusConfig = null
+        statusLine = null
         writeNext()
         then?.invoke()
     }
@@ -429,19 +496,26 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         closeTransport()
         handshakeAttempts = 0
         sessionStarted = false
+        awaitingSubscribe = true
         connectFresh(device)
     }
 
     private fun subscribe(g: BluetoothGatt): Boolean {
         val rx = rxCharacteristic ?: return false
         val cccd = rx.getDescriptor(CCCD) ?: return false
-        return g.setCharacteristicNotification(rx, true) && if (Build.VERSION.SDK_INT >= 33) {
-            g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            @Suppress("DEPRECATION")
-            g.writeDescriptor(cccd)
+        
+        return try {
+            g.setCharacteristicNotification(rx, true) && if (Build.VERSION.SDK_INT >= 33) {
+                g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                @Suppress("DEPRECATION")
+                g.writeDescriptor(cccd)
+            }
+        } catch (e: RuntimeException) {
+            log("Tracker subscription failed: ${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}")
+            false
         }
     }
 
@@ -450,12 +524,12 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) linkUp = true
             if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) linkUp = false
             if (!busy) {
-
+                
                 if (!linkUp) linkFailed(if (warming) "couldn’t connect (status $status)" else "dropped (status $status)")
                 else if (warming) g.discoverServices()
                 return@onMain
             }
-
+            
             when {
                 status != BluetoothGatt.GATT_SUCCESS -> { sessionStarted = false; fail("Couldn’t connect to your Fitbit Air (status $status).") }
                 newState == BluetoothProfile.STATE_CONNECTED -> { mark("connected"); g.discoverServices() }
@@ -471,7 +545,23 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
             if (tx == null || rx == null || rx.getDescriptor(CCCD) == null) return@onMain linkFailed("Your Fitbit Air’s tracker channel is missing.")
             txCharacteristic = tx
             rxCharacteristic = rx
-            if (!subscribe(g)) linkFailed("Could not subscribe to the tracker channel.")
+
+            val next = Runnable {
+                afterMtu = null
+                if (g == gatt && !subscribe(g)) linkFailed("Could not subscribe to the tracker channel.")
+            }
+            afterMtu?.let(main::removeCallbacks)
+            afterMtu = next
+            if (g.requestMtu(MTU_WANTED)) main.postDelayed(next, MTU_WAIT_MS) else next.run()
+        }
+
+        override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) = onMain(g) {
+            if (status == BluetoothGatt.GATT_SUCCESS && mtu != linkMtu) {
+                linkMtu = mtu
+                log("Link MTU $mtu")
+                stack?.updateMtu(mtu)
+            }
+            afterMtu?.let { main.removeCallbacks(it); it.run() }
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) = onMain(g) {
@@ -495,6 +585,9 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
                 }
                 return@onMain
             }
+            
+            if (!awaitingSubscribe) return@onMain
+            awaitingSubscribe = false
             mark("subscribed")
             if (!usedOpenLink) linkReadyAt = SystemClock.elapsedRealtime()
             waitForQuietChannel()
@@ -519,8 +612,9 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         override fun onServiceChanged(g: BluetoothGatt) = onMain(g) {
             log("The Fitbit Air says its services changed; finding them again")
             if (busy) {
-
+                
                 sessionStarted = false
+                disposeSession()
                 fail("Your Fitbit Air changed its Bluetooth services. Try again in a moment.")
             }
             if (gatt !== g) return@onMain
@@ -529,7 +623,8 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         }
 
         override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) = onMain(g) {
-            log(if (status == BluetoothGatt.GATT_SUCCESS) "Open link: signal $rssi dBm" else "Open link: signal unreadable (status $status)")
+            val signal = if (status == BluetoothGatt.GATT_SUCCESS) "$rssi dBm" else "unreadable (status $status)"
+            if (statusLine != null) signalRead(signal) else log("Open link: signal $signal")
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) =
@@ -554,6 +649,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         while (recentRx.size > 64 || (recentRx.isNotEmpty() && now - recentRx.first().first > 2_000)) recentRx.removeFirst()
         lastRxAt = now
         heardAt = now
+        checkStuck()
         if (deafReported || now - heardReportedAt >= HEARD_EVERY_MS) {
             deafReported = false
             heardReportedAt = now
@@ -562,7 +658,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         if (rxSource != null) { sessionRx++; heardBand = true } else {
             traffic.record(now, packet.size)?.let(log)
             if (syncWatch.record(now, packet.size)) {
-
+                
                 log(String.format(Locale.ROOT, "Google Health sync started, its traffic %.1f s before", (now - syncWatch.startedAt) / 1000.0))
                 onHealthSync(true)
                 main.removeCallbacks(syncCheck)
@@ -574,7 +670,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
             silentSince = 0L
             onHeardAgain()
         }
-
+        
         logBattery(now)
         quietWait?.record(now, packet.size)
         rxSource?.receiveData(packet)?.subscribe({}, { fail("Receive failed: ${it.message}") })?.let(disposables::add)
@@ -606,15 +702,21 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         main.removeCallbacks(writeRetry)
         val packet = txQueue.pollFirst() ?: return
         writeInFlight = true
-        val status = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(c, packet, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
-        } else {
-            @Suppress("DEPRECATION")
-            c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-            @Suppress("DEPRECATION")
-            c.value = packet
-            @Suppress("DEPRECATION")
-            if (g.writeCharacteristic(c)) BluetoothGatt.GATT_SUCCESS else WRITE_UNKNOWN
+
+        val status = try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                g.writeCharacteristic(c, packet, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE)
+            } else {
+                @Suppress("DEPRECATION")
+                c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                c.value = packet
+                @Suppress("DEPRECATION")
+                if (g.writeCharacteristic(c)) BluetoothGatt.GATT_SUCCESS else WRITE_UNKNOWN
+            }
+        } catch (e: RuntimeException) {
+            log("Tracker write failed: ${e.cause?.javaClass?.simpleName ?: e.javaClass.simpleName}")
+            WRITE_DEAD
         }
         if (status == BluetoothGatt.GATT_SUCCESS) {
             txWritten++
@@ -624,7 +726,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         writeInFlight = false
         txQueue.addFirst(packet)
         txDeclined.add(status)
-
+        
         if ((status == WRITE_BUSY || status == WRITE_UNKNOWN) && writeRetries < WRITE_RETRIES) {
             writeRetries++
             main.postDelayed(writeRetry, WRITE_RETRY_MS)
@@ -633,16 +735,18 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         val retries = writeRetries
         writeRetries = 0
         log("Tracker write declined (status $status${if (retries > 0) " after $retries retries" else ""})")
-
+        
         if (status != WRITE_BUSY && status != WRITE_UNKNOWN) {
             txQueue.clear()
+
+            if (status == WRITE_DEAD) { linkUp = false; sessionStarted = false }
             if (busy) fail("Android declined a Bluetooth write (status $status).")
         }
     }
 
     private fun waitForQuietChannel() {
         val now0 = SystemClock.elapsedRealtime()
-
+        
         val wait = if (usedOpenLink) QuietWait(now0 - 700).also { w -> recentRx.forEach { w.record(it.first, it.second) } }
             else QuietWait(now0)
         quietWait = wait
@@ -665,6 +769,8 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
 
     private fun startSession() {
         val g = gatt ?: return
+        
+        if (stack != null) disposeSession()
         try {
             GoldenGate.init()
             val tx = TxSink().also { txSink = it }
@@ -680,6 +786,14 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
                     if (endpoint !== ep) return@post
                     when {
                         status.state == TlsProtocolState.TLS_STATE_SESSION && !sessionStarted -> onSession(ep)
+
+                        status.state == TlsProtocolState.TLS_STATE_ERROR && sessionStarted && taps == 0 -> {
+                            log("Handshake error ${status.lastError} after the secure session started, before the first buzz")
+                            sessionLost = true
+                            fail("Google Health took your Fitbit Air before the buzz. Try again in a moment.")
+                        }
+                        status.state == TlsProtocolState.TLS_STATE_ERROR && sessionStarted ->
+                            log("Handshake error ${status.lastError} after the secure session started; carrying on")
                         status.state == TlsProtocolState.TLS_STATE_ERROR && status.lastError == TLS_UNKNOWN_IDENTITY -> {
 
                             wrongKeys++
@@ -705,12 +819,13 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
                 else if (!heardBand) {
                     bandSilent = true
                     val message = "Your Fitbit Air didn’t answer. Try again in a moment."
-
+                    
                     if (silentSince == 0L) readLinkStatus(g, "not answering") { fail(message) } else fail(message)
                 }
             }.also { main.postDelayed(it, if (onOpenLink) OPEN_LINK_SILENCE_MS else BAND_SILENCE_MS) }
             log("Starting the secure session (attempt $handshakeAttempts)")
             s.start()
+            applyMtu(s)
         } catch (e: UnsatisfiedLinkError) {
             fail("Golden Gate native libraries did not load: ${e.message}")
         } catch (t: Throwable) {
@@ -740,7 +855,11 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         log("Handshake $handshakeAttempts failed: $reason. Retrying in $delayMs ms")
         disposeSession()
         handshakeDeadline?.let(main::removeCallbacks)
-        val r = Runnable { handshakeDeadline = null; if (!sessionStarted && busy) startSession() }
+        val r = Runnable {
+            handshakeDeadline = null
+            if (!sessionStarted && busy) startSession()
+            else log("Retry not started (session ${if (sessionStarted) "started" else "not started"}, ${if (busy) "busy" else "idle"})")
+        }
         handshakeDeadline = r
         main.postDelayed(r, delayMs)
     }
@@ -791,7 +910,14 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
                 }
                 main.postDelayed({ nextTap(ep, index + 1) }, if (cmd is BandCommand.Taps && index + 1 >= cmd.count) 0 else gap)
             }
-        }, { e -> main.post { fail("The buzz failed: ${e.message}") } }))
+        }, { e ->
+            main.post {
+                if (endpoint !== ep) return@post
+                
+                if (taps == 0) sessionLost = true
+                fail("The buzz failed: ${e.message}")
+            }
+        }))
     }
 
     private fun verifyAndFinish(ep: CoapEndpoint) {
@@ -866,20 +992,29 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         onDone = null
         onBuzz = null
         command = null
+        awaitingSubscribe = false
         main.removeCallbacks(connectTimeout)
+
+        handshakeDeadline?.let(main::removeCallbacks)
+        handshakeDeadline = null
+        silenceCheck?.let(main::removeCallbacks)
+        silenceCheck = null
+        quietWait = null
         log(if (ok) message else "Failed: $message")
         log(stepsLine())
         val result = {
             BandResult(ok, message, firstBuzzAt?.let { it - startedAt }, SystemClock.elapsedRealtime() - startedAt,
                 taps, handshakeAttempts, wrongKeys, lostRaces,
-                link, LinkedHashMap(phases), bandSilent)
+                link, LinkedHashMap(phases), bandSilent, sessionLost)
         }
         if (bandSilent && silentSince == 0L) silentSince = SystemClock.elapsedRealtime()
         val end = {
 
             if (keepLinkOpen && linkUp && gatt != null && !bandSilent) { releaseSession(); onLink(true) } else { closeTransport(); scheduleWarm() }
         }
-        if (sessionStarted && gatt != null) {
+
+        val ranStack = stack != null && linkUp && !bandSilent
+        if ((sessionStarted || ranStack) && gatt != null) {
             handOff { end(); done(result()) }
         } else {
             end()
@@ -893,6 +1028,7 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         append("; $handshakeAttempts handshake${if (handshakeAttempts == 1) "" else "s"}, $wrongKeys wrong key${if (wrongKeys == 1) "" else "s"}, ")
         append("$lostRaces lost race${if (lostRaces == 1) "" else "s"}; $quietPackets packets heard while waiting for quiet")
         append("; $txWritten packets written")
+        append(if (linkMtu > DEFAULT_MTU) " (MTU $linkMtu)" else " (20-byte pieces, MTU unknown)")
         if (txDeclined.isNotEmpty()) append(", ${txDeclined.size} declined (status ${txDeclined.distinct().joinToString("/")})")
         if (duringSync) append("; started during a Google Health sync")
         append("; ${openFiles()} files open")
@@ -902,9 +1038,14 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         val g = gatt ?: return then()
         disposeSession()
         var finished = false
-        val complete = { _: String ->
+        val handOffAt = SystemClock.elapsedRealtime()
+        
+        val muted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val complete = { outcome: String ->
             if (!finished) {
                 finished = true
+                muted.set(true)
+                log("Handed the channel back to Google Health: $outcome after ${SystemClock.elapsedRealtime() - handOffAt} ms")
                 then()
             }
         }
@@ -912,17 +1053,22 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         try {
             val tx = TxSink().also { txSink = it }
             val rx = RxSource().also { rxSource = it }
-            disposables.add(tx.dataObservable.subscribe({ p -> main.post { if (txSink === tx) enqueue(p) } }, {}))
+            disposables.add(tx.dataObservable.subscribe({ p -> if (!muted.get()) main.post { if (txSink === tx && !muted.get()) enqueue(p) } }, {}))
             val s = Stack(BluetoothAddressNodeKey(g.device.address), tx.thisPointer, rx.thisPointer,
                 DtlsSocketNetifGattlink(), false, RefusingKeyResolver)
             stack = s
             disposables.add(s.stackEventObservable.subscribe({ event ->
-                if (event is StackEvent.GattlinkSessionResent) main.post { complete("done") }
+                if (event is StackEvent.GattlinkSessionResent) { muted.set(true); main.post { complete("done") } }
             }, {}))
             s.start()
+            applyMtu(s)
         } catch (t: Throwable) {
             complete("failed: ${t.message}")
         }
+    }
+
+    private fun applyMtu(s: Stack) {
+        if (linkMtu > DEFAULT_MTU) s.updateMtu(linkMtu)
     }
 
     private fun disposeSession() {
@@ -964,12 +1110,14 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         silenceCheck?.let(main::removeCallbacks)
         silenceCheck = null
         quietWait = null
-
+        
         main.removeCallbacks(statusTimeout)
         statusReason = null
         statusThen = null
         statusConfig = null
+        statusLine = null
         rediscovering = false
+        healthyStatusLogged = false
         disposeSession()
         val g = gatt
         gatt = null
@@ -978,6 +1126,9 @@ class AirBand(private val context: Context, private val log: (String) -> Unit) {
         linkUp = false
         warming = false
         txCharacteristic = null
+        linkMtu = 0
+        afterMtu?.let(main::removeCallbacks)
+        afterMtu = null
         rxCharacteristic = null
         if (g != null) {
             if (linkBoosted) g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER)
@@ -1010,17 +1161,17 @@ class QuietWait(private val startedAt: Long) {
 
 class SyncWatch {
     private val recent = ArrayDeque<Pair<Long, Int>>()
-
+    
     var startedAt = 0L
         private set
     private var bytes = 0L
 
     var syncing = false
         private set
-
+    
     var windowBytes = 0
         private set
-
+    
     var lastBytes = 0L
         private set
     var lastMs = 0L

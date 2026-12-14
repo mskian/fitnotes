@@ -475,6 +475,7 @@ class FitbitBleManager(context: Context) {
                         )
                     }
                 }
+                airBand.checkStuck()
                 if (airBand.busy) {
                     deferred.complete(
                         BandResult(
@@ -559,7 +560,7 @@ class FitbitBleManager(context: Context) {
     }
 
     companion object {
-        private const val COMMAND_TIMEOUT_MS = 35_000L
+        private const val COMMAND_TIMEOUT_MS = 70_000L
         private const val MAX_LOG_LINES = 60
     }
 }

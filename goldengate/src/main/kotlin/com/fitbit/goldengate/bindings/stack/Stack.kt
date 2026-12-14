@@ -1,6 +1,8 @@
 // Copyright 2017-2020 Fitbit, Inc. (Apache-2.0)
 // Optional tlsKeyResolver patch adapted from davort/airbuzz.
 
+
+
 package com.fitbit.goldengate.bindings.stack
 
 import androidx.annotation.Keep
@@ -34,7 +36,7 @@ class Stack constructor(
 ) : NativeReference, DataSinkDataSource, Closeable {
 
     private val stackStarted = AtomicBoolean(false)
-    private val stackClosed = AtomicBoolean(false)
+    private val stackClosed = AtomicBoolean(false) 
     private val dtlsEventSubject = BehaviorSubject.create<DtlsProtocolStatus>()
     private val stackEventSubject = BehaviorSubject.create<StackEvent>()
 
@@ -117,7 +119,7 @@ class Stack constructor(
     }
 
     override fun close() {
-        if (stackClosed.getAndSet(true)) {
+        if (stackClosed.getAndSet(true)) { 
             Timber.i("Stack already closed")
             return
         }

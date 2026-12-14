@@ -4,6 +4,8 @@
 
 An offline, privacy-first Android notes and reminder companion built for the **Google Fitbit Air**. Write quick notes, schedule reminders (**Daily**, **Specific Days**, or **Custom Date**), and trigger real physical wrist vibrations (1, 2, or 3 buzzes by priority) over Bluetooth Low Energy—with zero internet permission, no cloud accounts, and no ads.
 
+**Android 13–16 (API 33–36).**
+
 **ARM64-only build (arm64-v8a) Support only it won't install on old 32-bit (armeabi-v7a) phones or x86 emulators and it Covers almost all modern Android phones**  
 
 > **Important Note:** With the help of **Gemini AI**, I personally built this app for my personal usage and tested it on a **Motorola Edge 50 Neo**. If you want to use it, download the Signed APK from the **Releases** page. If you run into any bugs or vibration issues on your device, please open an issue with the error message and activity logs.
@@ -27,7 +29,7 @@ An offline, privacy-first Android notes and reminder companion built for the **G
 
 ## Inspiration & Credits
 
-This project was inspired by [**AirBuzz**](https://github.com/davort/airbuzz) by Davor Tomic and builds upon open-source protocol research and libraries from:
+This project was inspired by [**AirBuzz**](https://github.com/davort/airbuzz) by Davor Tomic (Misek AB), updated from AirBuzz 0.9.25, and builds upon open-source protocol research and libraries from:
 
 * [**davort/airbuzz**](https://github.com/davort/airbuzz) — Inspiration and Android Golden Gate connection/hand-off architecture (`AirBand`, `AirHaptics`, `AirBattery`, `AirLinkStatus`, and `Stack.kt` key-resolver patch)
 * [**Google-Health-API/golden-gate**](https://github.com/Google-Health-API/golden-gate) — Fitbit's open-source C/JNI Bluetooth LE networking stack (`libgg.so` + `libxp.so`, with `lwIP` and `mbedTLS`)

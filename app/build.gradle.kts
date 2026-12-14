@@ -40,7 +40,7 @@ android {
 
     defaultConfig {
         applicationId = "com.santhoshveer.fitnotes"
-        minSdk = 26
+        minSdk = 33
         targetSdk = 36
         versionCode = 10
         versionName = "1.3.2"

@@ -491,6 +491,11 @@ fun AboutScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
+                        text = "Based on AirBuzz by Misek AB (airbuzz.me)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
                         text = "When you delete notes or clear data, they are permanently removed from your device. fitnotes is an independent companion app and is not affiliated with Google or Fitbit.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

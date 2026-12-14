@@ -20,7 +20,7 @@ object AirLinkStatus {
     fun status(b: ByteArray): String {
         if (b.size < 7) return "${b.size} bytes, too short"
         val flags = b[0].toInt() and 0xFF
-
+        
         val names = listOf(1 to "bonded", 2 to "encrypted", 4 to "DLE", 8 to "DLE reboot").filter { flags and it.first != 0 }.map { it.second }
         return String.format(Locale.ROOT, "flags 0x%02X (%s), TX %d B/%d µs, RX %d B/%d µs", flags,
             names.joinToString(", ").ifEmpty { "none" }, b[1].toInt() and 0xFF, u16(b, 2), b[4].toInt() and 0xFF, u16(b, 5))
