@@ -2,6 +2,19 @@
 
 All notable changes to **fitnotes** are documented in this file.
 
+## [1.4.0] - 2026-12-14
+
+- Added support for Android 13 through Android 16.
+- Synchronized BLE protocol improvements from AirBuzz v0.9.25.
+- Updated Fitbit Air connection, handshake, recovery and hand-off logic.
+- Updated battery, haptics and link-status handling.
+- Updated Golden Gate integration and TLS key-resolver patches.
+- Improved BLE command timeout handling.
+- Retained 16 KB native memory page alignment configuration.
+- Suppressed upstream native C/C++ compiler warnings.
+- Updated third-party attribution and licensing information.
+- General stability and compatibility improvements.
+
 ## [1.3.2] - 2026-11-28
 
 ### Fixed
