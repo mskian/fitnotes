@@ -2,6 +2,12 @@
 
 All notable changes to **fitnotes** are documented in this file.
 
+## [1.4.2] - 2026-12-15
+
+- Fixed battery information retrieval on New Fitbit Air firmware.
+- Migrated the battery CoAP endpoint from `/md/606` to `/device/info`.
+- Retained the existing vibration and reminder protocol.
+
 ## [1.4.1] - 2026-12-14
 
 - Fixed Fitbit Air connection and reminder failures caused by premature CoAP request timeouts.
