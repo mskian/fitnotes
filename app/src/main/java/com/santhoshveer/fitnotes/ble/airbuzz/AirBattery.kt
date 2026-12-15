@@ -3,7 +3,7 @@
 package com.santhoshveer.fitnotes.ble.airbuzz
 
 object AirBattery {
-    const val PATH = "/md/606"
+    const val PATH = "/device/info"
 
     data class Reading(val percent: Int, val onCharger: Boolean?, val millivolts: Int?)
 
